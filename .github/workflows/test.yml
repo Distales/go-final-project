@@ -1,0 +1,44 @@
+name: Scheduler checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./pkg/...
+      - name: Supplied integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -o /tmp/scheduler .
+          /tmp/scheduler > /tmp/scheduler.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://localhost:7540/ > /dev/null; then break; fi
+            sleep 1
+          done
+          go test -count=1 -v ./tests
+      - name: Docker with persistent host database
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -t scheduler:check .
+          mkdir -p /tmp/scheduler-data
+          docker run -d --name scheduler-container --user "$(id -u):$(id -g)" -p 7541:7540 -v /tmp/scheduler-data:/data scheduler:check
+          trap 'docker logs scheduler-container; docker rm -f scheduler-container' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://localhost:7541/ > /dev/null; then break; fi
+            sleep 1
+          done
+          TODO_PORT=7541 TODO_DBFILE=/tmp/scheduler-data/scheduler.db go test -count=1 ./tests
+          test -s /tmp/scheduler-data/scheduler.db
