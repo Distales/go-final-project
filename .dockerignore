@@ -1,0 +1,10 @@
+.git
+.github
+*.db
+*.db-*
+*.exe
+*.log
+*.md
+tests
+**/*_test.go
+.env
